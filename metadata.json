@@ -1,0 +1,6 @@
+{
+  "name": "roai",
+  "description": "Fast autonomous AI desktop agent with web search, continuous multi-step execution, MCP tool discovery, and GitHub Windows .exe packaging.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
