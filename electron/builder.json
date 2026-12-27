@@ -1,0 +1,47 @@
+{
+  "appId": "com.roai.agent",
+  "productName": "roai",
+  "asar": false,
+  "directories": {
+    "output": "release"
+  },
+  "files": [
+    "dist/**/*",
+    "dist-server/**/*",
+    "electron/**/*",
+    "desktop/**/*",
+    "server/**/*",
+    "src/types.ts",
+    "src/utils/**/*",
+    "server.ts",
+    "package.json",
+    "index.html",
+    "vite.config.ts",
+    "tsconfig.json",
+    "metadata.json",
+    ".env.example",
+    "node_modules/**/*"
+  ],
+  "extraMetadata": {
+    "main": "electron/main.cjs"
+  },
+  "win": {
+    "signAndEditExecutable": false,
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      },
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ],
+    "artifactName": "roai-${version}-${arch}.${ext}"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true
+  }
+}

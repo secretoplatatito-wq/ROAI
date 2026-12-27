@@ -27,21 +27,22 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci || npm install
+        run: npm install --no-audit --no-fund
 
       - name: Install Electron & electron-builder
-        run: npm install --save-dev electron electron-builder
+        run: npm install --save-dev --no-audit --no-fund electron@^35.0.0 electron-builder@^26.0.0
 
-      - name: Build roai web UI
-        run: npm run build
+      - name: Build roai web UI & local server
+        run: |
+          npm run build
+          npm run build:server
 
       - name: Package roai.exe (NSIS + Portable)
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
-        run: npx electron-builder --win nsis portable --config electron/builder.json
+        run: npx electron-builder --win nsis portable --config electron/builder.json --publish never
 
       - name: Upload roai.exe artifact
         uses: actions/upload-artifact@v4
@@ -66,8 +67,15 @@ const fs = require('fs');
 
 let serverProcess = null;
 let mainWindow = null;
+let serverLogs = [];
 const PORT = 3000;
 const APP_URL = \`http://127.0.0.1:\${PORT}\`;
+
+function appendLog(chunk) {
+  const text = chunk.toString('utf8');
+  serverLogs.push(text);
+  if (serverLogs.length > 60) serverLogs.shift();
+}
 
 function loadLocalEnv() {
   const envPath = path.join(process.resourcesPath, '.env');
@@ -86,10 +94,14 @@ function loadLocalEnv() {
 
 function startLocalServer() {
   const appRoot = app.getAppPath();
-  const serverEntry = path.join(appRoot, 'server.ts');
+  const bundledEntry = path.join(appRoot, 'dist-server', 'server.mjs');
+  const sourceEntry = path.join(appRoot, 'server.ts');
+  const serverArgs = fs.existsSync(bundledEntry)
+    ? [bundledEntry]
+    : ['--import', 'tsx', sourceEntry];
   const fileEnv = loadLocalEnv();
 
-  serverProcess = spawn(process.execPath, ['--import', 'tsx', serverEntry], {
+  serverProcess = spawn(process.execPath, serverArgs, {
     cwd: appRoot,
     shell: false,
     env: {
@@ -103,11 +115,20 @@ function startLocalServer() {
     stdio: 'pipe',
   });
 
-  serverProcess.stdout.on('data', (d) => process.stdout.write(d));
-  serverProcess.stderr.on('data', (d) => process.stderr.write(d));
+  serverProcess.stdout.on('data', (d) => {
+    appendLog(d);
+    process.stdout.write(d);
+  });
+  serverProcess.stderr.on('data', (d) => {
+    appendLog(d);
+    process.stderr.write(d);
+  });
+  serverProcess.on('error', (err) => {
+    appendLog(\`[spawn error] \${err.message}\\n\`);
+  });
 }
 
-async function waitForServer(timeoutMs = 15000) {
+async function waitForServer(timeoutMs = 20000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     try {
@@ -143,8 +164,18 @@ async function createWindow() {
     return { action: 'deny' };
   });
 
-  await waitForServer();
-  await mainWindow.loadURL(APP_URL);
+  const ready = await waitForServer();
+  if (ready) {
+    await mainWindow.loadURL(APP_URL);
+  } else {
+    const escaped = serverLogs.join('').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+    await mainWindow.loadURL(
+      'data:text/html;charset=utf-8,' +
+        encodeURIComponent(
+          \`<html><body style="background:#0B0D11;color:#E5E7EB;font-family:sans-serif;padding:32px"><h2>roai local server failed to start</h2><p>Port \${PORT} may already be in use or the server exited early.</p><pre style="background:#11151C;padding:16px;border-radius:8px;overflow:auto">\${escaped || 'No logs captured.'}</pre></body></html>\`
+        )
+    );
+  }
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -154,6 +185,13 @@ if (!gotLock) {
   app.whenReady().then(() => {
     startLocalServer();
     createWindow();
+  });
+
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
   });
 
   app.on('window-all-closed', () => {
@@ -170,23 +208,32 @@ if (!gotLock) {
   const builderConfig = `{
   "appId": "com.roai.agent",
   "productName": "roai",
+  "asar": false,
   "directories": {
     "output": "release"
   },
   "files": [
     "dist/**/*",
+    "dist-server/**/*",
     "electron/**/*",
+    "desktop/**/*",
     "server/**/*",
     "src/types.ts",
     "src/utils/**/*",
     "server.ts",
     "package.json",
+    "index.html",
+    "vite.config.ts",
+    "tsconfig.json",
+    "metadata.json",
+    ".env.example",
     "node_modules/**/*"
   ],
   "extraMetadata": {
     "main": "electron/main.cjs"
   },
   "win": {
+    "signAndEditExecutable": false,
     "target": [
       {
         "target": "nsis",
@@ -245,9 +292,27 @@ title roai — Local Autonomous MCP Agent (Zero API)
 set ROAI_DESKTOP_MODE=1
 echo Starting roai local desktop server with ZERO cloud API keys required...
 echo Built-in local engine + MCP stdio bridge are enabled automatically.
-echo Optional: Run Ollama locally (ollama run qwen2.5:3b) for local LLM chat.
+echo Optional: Run desktop\\install_local_ai.bat to pull a local Ollama model (qwen2.5:3b).
 echo.
 npm run dev
+pause
+`;
+
+  const installLocalAiBat = `@echo off
+title roai — Install Local Neural AI (Ollama)
+echo Checking for Ollama on this Windows PC...
+where ollama >nul 2>&1
+if %errorlevel% neq 0 (
+  echo Ollama is not installed yet.
+  echo Download it free from: https://ollama.com/download/windows
+  echo After installing, run this script again to pull qwen2.5:3b (fast local tool-calling model).
+  pause
+  exit /b 1
+)
+echo Pulling fast local model qwen2.5:3b (runs 100%% offline on your PC, zero API keys)...
+ollama pull qwen2.5:3b
+echo.
+echo Done! Open roai.exe -> Local AI -> select Ollama -> click Detect Models.
 pause
 `;
 
@@ -259,7 +324,7 @@ Zero-API, local-first autonomous AI desktop agent with continuous multi-step exe
 mcp add talktoai -- "C:\\Users\\Roxanne\\AppData\\Local\\Programs\\Python\\Python312\\python.exe" "C:\\Users\\Roxanne\\Videos\\talktoai_bridge.py" "--mcp" "--share"
 \`\`\`
 
-**No API keys required.** Works offline with the built-in local engine right out of the box.
+**No API keys or cloud AI packages.** Works offline with the built-in local engine right out of the box.
 
 ## Build \`roai.exe\` on GitHub Actions (3 Steps)
 
@@ -268,9 +333,9 @@ mcp add talktoai -- "C:\\Users\\Roxanne\\AppData\\Local\\Programs\\Python\\Pytho
 3. Download **roai-windows-exe** from the workflow Artifacts (includes both the installer and portable \`roai.exe\`).
    - Tip: Push a version tag (\`git tag v1.0.0 && git push origin v1.0.0\`) to publish \`roai.exe\` directly to **GitHub Releases**.
 
-## Optional: Connect Your Own Local LLM (Ollama / LM Studio)
+## Optional: Run a Full Local Neural Model (Ollama / LM Studio)
 
-- **Ollama**: Install Ollama on Windows, run \`ollama pull qwen2.5:3b\`, then open **Local AI** inside \`roai.exe\` and select **Ollama** (\`http://127.0.0.1:11434\`).
+- **Ollama**: Double-click \`desktop/install_local_ai.bat\` (or run \`ollama pull qwen2.5:3b\`), then open **Local AI** inside \`roai.exe\` and select **Ollama** (\`http://127.0.0.1:11434\`).
 - **LM Studio / llama.cpp**: Start the local server on \`http://127.0.0.1:1234/v1\`, then select **LM Studio / llama.cpp** inside **Local AI**.
 
 ## Run Locally on Windows Right Now
@@ -310,6 +375,12 @@ node desktop/mcp_host.mjs
       language: 'javascript',
       description: 'Standalone Node.js tester verifying JSON-RPC tools/list against your talktoai_bridge.py MCP server.',
       content: mcpHostScript,
+    },
+    {
+      path: 'desktop/install_local_ai.bat',
+      language: 'batch',
+      description: 'One-click Windows helper to download and run a real local Ollama model (qwen2.5:3b) with zero APIs.',
+      content: installLocalAiBat,
     },
     {
       path: 'desktop/start_roai.bat',
@@ -380,7 +451,7 @@ export async function createRoaiGitHubZip(workspaceRoot: string): Promise<Buffer
 
   zip.file(
     '.gitignore',
-    'node_modules/\ndist/\nrelease/\n.env\n.env.local\n.playwright-cli/\n*.log\n'
+    'node_modules/\ndist/\ndist-server/\nrelease/\n.env\n.env.local\n.playwright-cli/\n*.log\n'
   );
 
   return await zip.generateAsync({

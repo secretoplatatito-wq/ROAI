@@ -4,6 +4,7 @@ import type {
   McpServerConfig,
   McpToolDefinition,
   SearchCitation,
+  SpeedMode,
 } from '../src/types.ts';
 import { planLocalTask } from '../src/utils/localPlanner.ts';
 import { executeBuiltinTool, type WorkspaceMemory } from './builtinTools.ts';
@@ -435,11 +436,13 @@ export async function runOllamaLocalAgent(params: {
   autoContinue: boolean;
   maxSteps: number;
   webSearch: boolean;
+  speedMode?: SpeedMode;
   toolMap: Map<string, { def: McpToolDefinition; server?: McpServerConfig }>;
   memory: WorkspaceMemory;
   sse: LocalEngineSse;
 }) {
-  const { config, prompt, history, autoContinue, maxSteps, webSearch, toolMap, memory, sse } = params;
+  const { config, prompt, history, autoContinue, maxSteps, webSearch, speedMode = 'fast', toolMap, memory, sse } = params;
+  const numCtx = speedMode === 'deep' ? 8192 : speedMode === 'balanced' ? 4096 : 2048;
   const startedAt = Date.now();
   const base = config.endpoint.trim().replace(/\/+$/, '');
   const check = await validateRemoteMcpUrl(base);
@@ -512,6 +515,9 @@ export async function runOllamaLocalAgent(params: {
         messages,
         tools: ollamaTools,
         stream: false,
+        options: {
+          num_ctx: numCtx,
+        },
       }),
     });
 
@@ -610,11 +616,13 @@ export async function runOpenAiLocalAgent(params: {
   autoContinue: boolean;
   maxSteps: number;
   webSearch: boolean;
+  speedMode?: SpeedMode;
   toolMap: Map<string, { def: McpToolDefinition; server?: McpServerConfig }>;
   memory: WorkspaceMemory;
   sse: LocalEngineSse;
 }) {
-  const { config, prompt, history, autoContinue, maxSteps, webSearch, toolMap, memory, sse } = params;
+  const { config, prompt, history, autoContinue, maxSteps, webSearch, speedMode = 'fast', toolMap, memory, sse } = params;
+  const maxTokens = speedMode === 'deep' ? 4096 : speedMode === 'balanced' ? 2048 : 1024;
   const startedAt = Date.now();
   const base = config.endpoint.trim().replace(/\/+$/, '');
   const check = await validateRemoteMcpUrl(base);
@@ -686,6 +694,7 @@ export async function runOpenAiLocalAgent(params: {
         model,
         messages,
         tools: oaiTools,
+        max_tokens: maxTokens,
         stream: false,
       }),
     });

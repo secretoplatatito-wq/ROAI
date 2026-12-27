@@ -8,6 +8,7 @@ import type {
   McpServerConfig,
   McpToolDefinition,
   ScratchpadNote,
+  SpeedMode,
   TaskChecklistItem,
 } from './src/types.ts';
 import {
@@ -231,6 +232,10 @@ async function createApp() {
     }
 
     const localAi = sanitizeLocalAiConfig(req.body?.localAi);
+    const speedMode: SpeedMode =
+      req.body?.speedMode === 'deep' || req.body?.speedMode === 'balanced'
+        ? req.body.speedMode
+        : 'fast';
     const webSearchEnabled = req.body?.webSearch !== false;
     const autoContinue = req.body?.autoContinue !== false;
     const requestedMaxSteps = Number(req.body?.maxSteps);
@@ -287,6 +292,7 @@ async function createApp() {
           autoContinue,
           maxSteps,
           webSearch: webSearchEnabled,
+          speedMode,
           toolMap,
           memory,
           sse,
@@ -299,6 +305,7 @@ async function createApp() {
           autoContinue,
           maxSteps,
           webSearch: webSearchEnabled,
+          speedMode,
           toolMap,
           memory,
           sse,
