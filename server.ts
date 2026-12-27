@@ -33,7 +33,9 @@ import {
 } from './server/localEngine.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
-const ROOT_DIR = path.resolve(process.cwd());
+const ROOT_DIR = process.env.ROAI_ROOT_DIR
+  ? path.resolve(process.env.ROAI_ROOT_DIR)
+  : path.resolve(process.cwd());
 
 function sanitizeServerConfig(raw: unknown): McpServerConfig | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -107,7 +109,7 @@ function writeSse(res: express.Response, event: string, data: unknown) {
   res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
-async function createApp() {
+async function createApp(rootDir: string = ROOT_DIR) {
   const app = express();
   app.use(express.json({ limit: '2mb' }));
 
@@ -198,7 +200,7 @@ async function createApp() {
 
   app.get('/api/export/roai-zip', async (_req, res) => {
     try {
-      const zipBuffer = await createRoaiGitHubZip(ROOT_DIR);
+      const zipBuffer = await createRoaiGitHubZip(rootDir);
       res.setHeader('Content-Type', 'application/zip');
       res.setHeader('Content-Disposition', 'attachment; filename="roai-github-exe.zip"');
       res.setHeader('Content-Length', String(zipBuffer.length));
@@ -332,7 +334,7 @@ async function createApp() {
   });
 
   if (process.env.NODE_ENV === 'production') {
-    const distDir = path.resolve(ROOT_DIR, 'dist');
+    const distDir = path.resolve(rootDir, 'dist');
     app.use(express.static(distDir));
     app.get(/^(?!\/api).*/, (_req, res) => {
       const indexFile = path.join(distDir, 'index.html');
@@ -355,7 +357,7 @@ async function createApp() {
 
     app.get(/^(?!\/api).*/, async (req, res, next) => {
       try {
-        const indexPath = path.resolve(ROOT_DIR, 'index.html');
+        const indexPath = path.resolve(rootDir, 'index.html');
         let html = fs.readFileSync(indexPath, 'utf8');
         html = await vite.transformIndexHtml(req.originalUrl, html);
         html = html.replace(/<script\s+type="module"\s+src="\/@vite\/client"><\/script>\s*/gi, '');
@@ -367,12 +369,41 @@ async function createApp() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`roai (local zero-API mode) listening on http://localhost:${PORT} (desktopMode=${isDesktopModeEnabled()})`);
+  return app;
+}
+
+export async function startRoaiServer(options?: {
+  port?: number;
+  host?: string;
+  rootDir?: string;
+}): Promise<{ port: number; close: () => Promise<void> }> {
+  const listenPort = options?.port ?? PORT;
+  const listenHost = options?.host ?? (process.env.ROAI_HOST || '0.0.0.0');
+  const rootDir = options?.rootDir ? path.resolve(options.rootDir) : ROOT_DIR;
+  const app = await createApp(rootDir);
+
+  return await new Promise((resolve, reject) => {
+    const server = app.listen(listenPort, listenHost, () => {
+      const addr = server.address();
+      const actualPort = typeof addr === 'object' && addr ? addr.port : listenPort;
+      console.log(
+        `roai (local zero-API mode) listening on http://${listenHost}:${actualPort} (desktopMode=${isDesktopModeEnabled()})`
+      );
+      resolve({
+        port: actualPort,
+        close: () =>
+          new Promise<void>((resClose) => {
+            server.close(() => resClose());
+          }),
+      });
+    });
+    server.on('error', reject);
   });
 }
 
-createApp().catch((err) => {
-  console.error('Failed to start roai server:', err);
-  process.exit(1);
-});
+if (process.env.ROAI_EMBEDDED !== '1') {
+  startRoaiServer().catch((err) => {
+    console.error('Failed to start roai server:', err);
+    process.exit(1);
+  });
+}

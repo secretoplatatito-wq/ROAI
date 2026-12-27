@@ -36,12 +36,15 @@
         "target": "portable",
         "arch": ["x64"]
       }
-    ],
-    "artifactName": "roai-${version}-${arch}.${ext}"
+    ]
   },
   "nsis": {
+    "artifactName": "roai-Setup-${version}-${arch}.${ext}",
     "oneClick": false,
     "allowToChangeInstallationDirectory": true,
     "createDesktopShortcut": true
+  },
+  "portable": {
+    "artifactName": "roai-Portable-${version}-${arch}.${ext}"
   }
 }
